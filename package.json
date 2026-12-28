@@ -1,0 +1,25 @@
+{
+  "name": "skillswap",
+  "private": true,
+  "version": "1.0.0",
+  "description": "SkillSwap — Peer-to-peer skill exchange platform",
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "dev:server": "npm --prefix server run dev",
+    "dev:client": "npm --prefix client run dev",
+    "build": "npm --prefix client run build",
+    "build:deploy": "npm --prefix client install && npm --prefix client run build && npm --prefix server install",
+    "lint": "npm --prefix client run lint",
+    "test": "npm --prefix server test",
+    "start": "npm --prefix server start"
+  },
+  "dependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "axios": "^1.23.0",
+    "firebase": "^13.5.1",
+    "lucide-react": "^1.96.0",
+    "react-router-dom": "^7.18.8",
+    "socket.io-client": "^4.8.4",
+    "tailwindcss": "^4.3.5"
+  }
+}
