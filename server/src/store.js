@@ -2,10 +2,13 @@ import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import { fileURLToPath } from 'node:url'
+import pg from 'pg'
 import { createSeedData, CATEGORIES } from './seed.js'
 
+const { Pool } = pg
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const DEFAULT_DB_PATH = path.resolve(__dirname, '../data/db.json')
+const PG_ROW_ID = 'main'
 
 export { CATEGORIES }
 
@@ -27,15 +30,68 @@ export function createEmptyData() {
 export class Store {
   constructor(dbPath = process.env.DB_PATH || DEFAULT_DB_PATH, options = {}) {
     this.dbPath = dbPath
+    this.databaseUrl = options.databaseUrl ?? (options.dbPath ? '' : process.env.DATABASE_URL || '')
     this.seedDemo =
       options.seedDemo !== undefined
         ? Boolean(options.seedDemo)
         : process.env.SEED_DEMO === 'true' ||
           (process.env.NODE_ENV !== 'production' && process.env.SEED_DEMO !== 'false')
-    this.data = this._load()
+    this.mode = this.databaseUrl ? 'postgres' : 'json'
+    this.pool = null
+    this._writeQueue = Promise.resolve()
+    this.data = this.databaseUrl ? createEmptyData() : this._loadFile()
   }
 
-  _load() {
+  async init() {
+    if (!this.databaseUrl) {
+      return this
+    }
+    const isLocal =
+      this.databaseUrl.includes('localhost') || this.databaseUrl.includes('127.0.0.1')
+    this.pool = new Pool({
+      connectionString: this.databaseUrl,
+      ssl: isLocal ? false : { rejectUnauthorized: false },
+    })
+    await this.pool.query(`
+      CREATE TABLE IF NOT EXISTS skillswap_state (
+        id TEXT PRIMARY KEY,
+        data JSONB NOT NULL,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `)
+    const result = await this.pool.query(
+      'SELECT data FROM skillswap_state WHERE id = $1',
+      [PG_ROW_ID],
+    )
+    if (result.rows.length > 0 && result.rows[0].data && Array.isArray(result.rows[0].data.users)) {
+      this.data = result.rows[0].data
+    } else {
+      this.data = this.seedDemo ? createSeedData() : createEmptyData()
+      await this._writePostgres(this.data)
+    }
+    return this
+  }
+
+  async _writePostgres(data) {
+    if (!this.pool) return
+    await this.pool.query(
+      `INSERT INTO skillswap_state (id, data, updated_at)
+       VALUES ($1, $2::jsonb, NOW())
+       ON CONFLICT (id)
+       DO UPDATE SET data = EXCLUDED.data, updated_at = NOW()`,
+      [PG_ROW_ID, JSON.stringify(data)],
+    )
+  }
+
+  async close() {
+    await this._writeQueue.catch(() => {})
+    if (this.pool) {
+      await this.pool.end()
+      this.pool = null
+    }
+  }
+
+  _loadFile() {
     if (fs.existsSync(this.dbPath)) {
       try {
         const raw = fs.readFileSync(this.dbPath, 'utf8')
@@ -46,11 +102,11 @@ export class Store {
       }
     }
     const initial = this.seedDemo ? createSeedData() : createEmptyData()
-    this._save(initial)
+    this._saveFile(initial)
     return initial
   }
 
-  _save(data = this.data) {
+  _saveFile(data = this.data) {
     const dir = path.dirname(this.dbPath)
     fs.mkdirSync(dir, { recursive: true })
     const tmp = `${this.dbPath}.tmp`
@@ -59,7 +115,16 @@ export class Store {
   }
 
   save() {
-    this._save(this.data)
+    if (this.mode === 'postgres') {
+      const snapshot = structuredClone(this.data)
+      this._writeQueue = this._writeQueue
+        .then(() => this._writePostgres(snapshot))
+        .catch((err) => {
+          console.error('Failed to persist SkillSwap state to PostgreSQL:', err.message)
+        })
+      return
+    }
+    this._saveFile(this.data)
   }
 
   getUserById(id) {

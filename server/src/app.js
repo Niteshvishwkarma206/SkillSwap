@@ -29,8 +29,12 @@ const AVATAR_COLORS = [
   '#c2410c',
 ]
 
-export function createApp({ dbPath, seedDemo } = {}) {
-  const store = new Store(dbPath, { seedDemo })
+export function createApp({ dbPath, seedDemo, databaseUrl } = {}) {
+  const store = new Store(dbPath, {
+    seedDemo,
+    databaseUrl,
+    dbPath: Boolean(dbPath),
+  })
   const app = express()
   const server = http.createServer(app)
 
@@ -104,6 +108,7 @@ export function createApp({ dbPath, seedDemo } = {}) {
     res.json({
       status: 'ok',
       mode: process.env.NODE_ENV || 'development',
+      storage: store.mode,
       usersCount: store.data.users.length,
       timestamp: new Date().toISOString(),
     })
